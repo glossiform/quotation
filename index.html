@@ -4,6 +4,7 @@
 <meta name="robots" content="noindex, nofollow">
 <title>Penawaran GLOSSI</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
 <style>
  body{font-family:Arial,sans-serif;max-width:680px;margin:0 auto;padding:12px;color:#1c2733;background:#fff}
  h2{margin:8px 0;color:#0f3a6b} h3{margin:20px 0 6px;font-size:15px;color:#0f3a6b}
@@ -49,8 +50,8 @@
 
  <label>Syarat &amp; ketentuan (satu baris = satu poin)</label><textarea id="catatan" rows="5"></textarea>
  <div class="baris"><div><label>Berlaku (hari)</label><input id="hari" type="number" min="1" value="14"></div>
-  <div><label>Penanda tangan GLOSSI</label><input id="signer" value="Ragil Saputra"></div></div>
- <label id="lttd" class="hide"><input type="checkbox" id="ttd"> Pakai tanda tangan &amp; stempel</label>
+  <div><label>Penanda tangan GLOSSI</label><input id="signer" placeholder="boleh dikosongkan"></div></div>
+ <label id="lttd" class="hide"><input type="checkbox" id="ttd"> Pakai tanda tangan &amp; stempel (QR nomor HP kepala cabang)</label>
  <p><button class="s" id="preview">Preview dulu</button> <button id="kirim">Buat PDF Penawaran</button></p>
  <div id="pratinjau"></div>
  <div id="hasil"></div>
@@ -220,7 +221,7 @@ async function buatPenawaranPdf(PDFLib, d, aset){
   teks((d.kota||'Surabaya')+', '+d.tanggalTeks,ka,y,{tengah:true});
   teks(d.kepada,ki,y-12,{f:B,s:8.5,tengah:true});
   teks('PT. GLOBAL LOGISTIK AGENSI',ka,y-12,{f:B,s:8.5,tengah:true});
-  if(d.ttd){ const im=await doc.embedPng(d.ttd), h=58, w=im.width*h/im.height; pg.drawImage(im,{x:ka-w/2,y:y-74,width:w,height:h}); }
+  if(d.qr){ const s=56/d.qr.length; d.qr.forEach((baris,r)=>baris.forEach((hitam,c)=>{ if(hitam) kotak(ka-28+c*s,y-18-(r+1)*s,s,s,NAVY); })); }
   kotak(ki-80,y-78,160,0.7,ABU); kotak(ka-80,y-78,160,0.7,ABU);
   teks('(Stempel & nama lengkap)',ki,y-89,{s:8,c:ABU,tengah:true});
   teks(d.signer||'',ka,y-89,{f:B,tengah:true});
@@ -319,7 +320,7 @@ $('masuk').onclick = async () => {
   try {
     PIN = $('pin').value.trim(); DATA = await panggil('getData', PIN);
     $('kota').replaceChildren(...DATA.kota.map(k => el('option', {textContent:k})));
-    $('lttd').classList.toggle('hide', !DATA.pusat);
+    $('lttd').classList.toggle('hide', !DATA.bolehQr);
     $('login').classList.add('hide'); $('app').classList.remove('hide'); isiDaftar(); kosongkan();
   } catch(e) { galat(e); }
   $('masuk').disabled = false;
@@ -358,6 +359,11 @@ function muat(x){
 const tgl = d => d.toLocaleDateString('id-ID', {day:'numeric', month:'long', year:'numeric', timeZone:'Asia/Jakarta'});
 function b64(bytes){ let s = ''; for (let i=0; i<bytes.length; i+=32768) s += String.fromCharCode(...bytes.subarray(i, i+32768)); return btoa(s); }
 
+function matriksQr(teks){
+  const q = qrcode(0, 'M'); q.addData(teks); q.make();
+  const n = q.getModuleCount();
+  return Array.from({length:n}, (_, r) => Array.from({length:n}, (_, c) => q.isDark(r, c)));
+}
 async function capDraft(bytes){
   const doc = await PDFLib.PDFDocument.load(bytes), font = await doc.embedFont(PDFLib.StandardFonts.HelveticaBold);
   doc.getPages().forEach(p => p.drawText('DRAFT', {x:110, y:230, size:130, font, color:PDFLib.rgb(.8,.1,.1), opacity:.18, rotate:PDFLib.degrees(45)}));
@@ -373,7 +379,7 @@ $('preview').onclick = async () => {
     const f = {}; BIDANG.forEach(k => f[k] = $(k).value.trim()); f.items = items;
     const kini = new Date(), sampai = new Date(kini.getTime() + (Number(f.hari)||14) * 864e5);
     const bytes = await capDraft(await buatPenawaranPdf(PDFLib, Object.assign({}, f, {nomor:'DRAFT', kota, port:f.port||kota,
-      tanggalTeks:tgl(kini), sampaiTeks:tgl(sampai), ttd:null}), ASET));
+      tanggalTeks:tgl(kini), sampaiTeks:tgl(sampai)}), ASET));
     const url = URL.createObjectURL(new Blob([bytes], {type:'application/pdf'}));
     $('pratinjau').replaceChildren(
       el('p', {}, el('a', {href:url, target:'_blank', textContent:'Buka preview di tab baru'})),
@@ -405,17 +411,18 @@ $('kirim').onclick = async () => {
       DATA.pelanggan[kota].push({nama:f.kepada, up:f.up, hp:f.hp, email:f.email, alamat:f.alamat, vessel:[]}); isiPelanggan(); $('tipe').value = 'lama'; aturTipe();
       pesan('Membuat PDF...');
     }
-    const ttd = $('ttd').checked ? 'data:image/png;base64,' + await panggil('capTtd', PIN) : null;
+    const kc = $('ttd').checked ? await panggil('kepalaCabang', PIN, kota) : null;
+    const qr = kc && matriksQr('https://wa.me/' + kc.hp);
     // nomor dipakai ulang bila pengiriman sebelumnya gagal
     if (!pesanan || pesanan.kota !== kota || pesanan.lama !== lama)
       pesanan = Object.assign(await panggil('pesanNomor', PIN, kota, lama), {kota, lama});
     const kini = new Date(), sampai = new Date(kini.getTime() + (Number(f.hari)||14) * 864e5);
     const nomorCetak = pesanan.nomor + (pesanan.rev ? ' (Rev. ' + pesanan.rev + ')' : '');
     const bytes = await buatPenawaranPdf(PDFLib, Object.assign({}, f, {nomor:nomorCetak, kota, port:f.port||kota,
-      tanggalTeks:tgl(kini), sampaiTeks:tgl(sampai), ttd}), ASET);
+      tanggalTeks:tgl(kini), sampaiTeks:tgl(sampai), qr, signer:f.signer || (kc ? kc.nama : '')}), ASET);
     pesan('Menyimpan...');
     await panggil('simpan', PIN, {nomor:pesanan.nomor, rev:pesanan.rev, kota, kepada:f.kepada, vessel:f.vessel,
-      total:hitung(f).total, signer:f.signer, data:f}, b64(bytes));
+      total:hitung(f).total, signer:f.signer || (kc ? kc.nama : ''), data:f}, b64(bytes));
     const nama = (pesanan.nomor + (pesanan.rev ? '-REV' + pesanan.rev : '') + ' ' + f.kepada).replace(/[^A-Za-z0-9 ._-]/g,'') + '.pdf';
     const file = new File([bytes], nama, {type:'application/pdf'});
     $('hasil').append(el('a', {href:URL.createObjectURL(file), download:nama, textContent:'Unduh PDF'}));
