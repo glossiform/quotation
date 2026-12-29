@@ -34,7 +34,8 @@
   <label>SKTD (opsional)</label><input id="fSKTD" type="file" accept=".pdf,.jpg,.jpeg,.png" multiple>
   <label>Dokumen lainnya (opsional)</label><input id="fLainnya" type="file" accept=".pdf,.jpg,.jpeg,.png" multiple>
  </div>
- <div class="baris"><div><label>U.p.</label><input id="up"></div><div><label>Alamat (opsional)</label><input id="alamat"></div></div>
+ <div class="baris"><div><label>U.p. / Nama PIC</label><input id="up"></div><div><label>No. HP / Kontak PIC</label><input id="hp" type="tel"></div></div>
+ <div class="baris"><div><label>Email PIC / Perusahaan</label><input id="email" type="email"></div><div><label>Alamat (opsional)</label><input id="alamat"></div></div>
  <div class="baris"><div><label>Vessel</label><input id="vessel" list="daftarVsl" autocomplete="off"><datalist id="daftarVsl"></datalist></div><div><label>GT</label><input id="gt"></div></div>
  <div class="baris"><div><label>Port</label><input id="port"></div><div><label>ETA / Sailed</label><input id="jadwal"></div></div>
 
@@ -141,6 +142,8 @@ async function buatPenawaranPdf(PDFLib, d, aset){
   teks('KEPADA YTH.',M,a,{f:B,s:8,c:BIRU}); a-=14;
   bungkus(d.kepada,B,11,270).forEach(l=>{teks(l,M,a,{f:B,s:11,c:NAVY}); a-=13;});
   if(d.up){ teks('U.p. '+d.up,M,a); a-=12; }
+  if(d.hp){ teks('HP: '+d.hp,M,a); a-=12; }
+  if(d.email) bungkus('Email: '+d.email,F,9,270).forEach(l=>{teks(l,M,a); a-=12;});
   if(d.alamat) bungkus(d.alamat,F,9,270).forEach(l=>{teks(l,M,a,{c:ABU}); a-=11;});
   const X=M+305;
   b-=info('Tanggal',d.tanggalTeks,X,b,210);
@@ -285,7 +288,7 @@ function isiPelanggan(){
   $('daftarPlg').replaceChildren(...DATA.pelanggan[$('kota').value].map(p => el('option', {value:p.nama})));
 }
 $('tipe').onchange = aturTipe;
-$('kepada').onchange = () => { const p = pilihPelanggan(); if (p) { $('up').value = p.up; $('alamat').value = p.alamat; } };
+$('kepada').onchange = () => { const p = pilihPelanggan(); if (p) ['up','hp','email','alamat'].forEach(k => $(k).value = p[k] || ''); };
 
 async function bacaDokumen(){
   const out = [];
@@ -302,10 +305,10 @@ function isiDaftar(){
   $('daftar').replaceChildren(...DATA.harga[$('kota').value].map(h =>
     el('option', {value:h.nama, label:h.harga ? 'Rp ' + rp(h.harga) : 'harga belum ada'})));
 }
-const BIDANG = ['kepada','up','alamat','vessel','gt','port','jadwal','catatan','hari','signer'];
+const BIDANG = ['kepada','up','hp','email','alamat','vessel','gt','port','jadwal','catatan','hari','signer'];
 function kosongkan(){
   lama = null; pesanan = null; $('revisi').classList.add('hide'); $('kota').disabled = false;
-  BIDANG.slice(0,7).forEach(k => $(k).value = ''); $('catatan').value = CATATAN_AWAL; $('hari').value = 14;
+  BIDANG.slice(0,9).forEach(k => $(k).value = ''); $('catatan').value = CATATAN_AWAL; $('hari').value = 14;
   $('port').value = $('kota').value; $('items').replaceChildren(); $('hasil').replaceChildren(); $('ttd').checked = false;
   ['npwp','fNPWP','fSKB','fSKTD','fLainnya'].forEach(k => $(k).value = ''); $('tipe').value = 'lama'; aturTipe(); hitungTotal(); pesan('');
 }
@@ -320,7 +323,7 @@ $('masuk').onclick = async () => {
   } catch(e) { galat(e); }
   $('masuk').disabled = false;
 };
-$('kota').onchange = () => { isiDaftar(); $('port').value = $('kota').value; $('riwayat').replaceChildren(); pesanan = null; $('kepada').value = ''; $('up').value = ''; $('alamat').value = ''; $('vessel').value = ''; pilihPelanggan();
+$('kota').onchange = () => { isiDaftar(); $('port').value = $('kota').value; $('riwayat').replaceChildren(); pesanan = null; $('kepada').value = ''; $('up').value = ''; $('hp').value = ''; $('email').value = ''; $('alamat').value = ''; $('vessel').value = ''; pilihPelanggan();
   if ($('items').children.length) pesan('Kota diganti: cek lagi harga baris yang sudah ditambahkan.'); };
 $('tambah').onclick = () => {
   const h = DATA.harga[$('kota').value].find(x => x.nama === $('cari').value);
@@ -361,6 +364,7 @@ $('kirim').onclick = async () => {
   const baru = !lama && $('tipe').value === 'baru';
   if (!lama && !baru && !cariPelanggan()) return pesan('Nama ini belum ada di daftar pelanggan lama. Pilih dari daftar, atau ganti ke "Pelanggan baru".');
   if (baru && !$('fNPWP').files.length && DATA.npwpWajib) return pesan('Lampirkan NPWP pelanggan baru.');
+  if ($('email').value.trim() && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test($('email').value.trim())) return pesan('Format email belum benar.');
   const kosong = items.filter(i => i.harga === null).length;
   if (kosong && !confirm(kosong + ' baris tanpa harga akan ditulis "As per bill" dan tidak masuk total. Lanjut?')) return;
   $('kirim').disabled = true; pesan('Membuat PDF...'); $('hasil').replaceChildren();
@@ -368,8 +372,8 @@ $('kirim').onclick = async () => {
     const f = {}; BIDANG.forEach(k => f[k] = $(k).value.trim()); f.items = items;
     if (baru) {
       pesan('Menyimpan data pelanggan...');
-      await panggil('simpanPelanggan', PIN, {kota, nama:f.kepada, up:f.up, alamat:f.alamat, npwp:$('npwp').value.trim()}, await bacaDokumen());
-      DATA.pelanggan[kota].push({nama:f.kepada, up:f.up, alamat:f.alamat, vessel:[]}); isiPelanggan(); $('tipe').value = 'lama'; aturTipe();
+      await panggil('simpanPelanggan', PIN, {kota, nama:f.kepada, up:f.up, hp:f.hp, email:f.email, alamat:f.alamat, npwp:$('npwp').value.trim()}, await bacaDokumen());
+      DATA.pelanggan[kota].push({nama:f.kepada, up:f.up, hp:f.hp, email:f.email, alamat:f.alamat, vessel:[]}); isiPelanggan(); $('tipe').value = 'lama'; aturTipe();
       pesan('Membuat PDF...');
     }
     const ttd = $('ttd').checked ? 'data:image/png;base64,' + await panggil('capTtd', PIN) : null;
@@ -388,6 +392,7 @@ $('kirim').onclick = async () => {
     $('hasil').append(el('a', {href:URL.createObjectURL(file), download:nama, textContent:'Unduh PDF'}));
     if (navigator.canShare && navigator.canShare({files:[file]}))
       $('hasil').append(' ', el('button', {className:'s', textContent:'Bagikan (WA)', onclick:() => navigator.share({files:[file]}).catch(()=>{})}));
+    const plg = cariPelanggan(); if (plg) ['up','hp','email','alamat'].forEach(k => { if (f[k]) plg[k] = f[k]; });
     pesan('Tersimpan: ' + nomorCetak);
     lama = pesanan.nomor; pesanan = null; $('kota').disabled = true;
     $('revisi').textContent = 'Kirim lagi akan menjadi revisi ' + lama + '. Untuk pelanggan lain tekan "Form baru".';
