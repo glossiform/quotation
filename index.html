@@ -52,6 +52,7 @@
  <div class="baris"><div><label>Berlaku (hari)</label><input id="hari" type="number" min="1" value="14"></div>
   <div><label>Penanda tangan GLOSSI</label><input id="signer" placeholder="boleh dikosongkan"></div></div>
  <label id="lttd" class="hide"><input type="checkbox" id="ttd"> Pakai tanda tangan &amp; stempel (QR nomor HP kepala cabang)</label>
+ <label><input type="checkbox" id="lamp" checked> Lampirkan surat pemberlakuan PPN</label>
  <p><button class="s" id="preview">Preview dulu</button> <button id="kirim">Buat PDF Penawaran</button></p>
  <div id="pratinjau"></div>
  <div id="hasil"></div>
@@ -364,6 +365,18 @@ function matriksQr(teks){
   const n = q.getModuleCount();
   return Array.from({length:n}, (_, r) => Array.from({length:n}, (_, c) => q.isDark(r, c)));
 }
+// surat PPN bertanda tangan & stempel: tidak ditanam di halaman, diambil dari Drive setelah PIN
+let suratPpn = null;
+async function ambilLampiran(){
+  if (!$('lamp').checked) return null;
+  return suratPpn || (suratPpn = await panggil('lampiranPpn', PIN));
+}
+async function gabung(bytes, lampiran){
+  if (!lampiran) return bytes;
+  const doc = await PDFLib.PDFDocument.load(bytes), src = await PDFLib.PDFDocument.load(lampiran);
+  (await doc.copyPages(src, src.getPageIndices())).forEach(p => doc.addPage(p));
+  return doc.save();
+}
 async function capDraft(bytes){
   const doc = await PDFLib.PDFDocument.load(bytes), font = await doc.embedFont(PDFLib.StandardFonts.HelveticaBold);
   doc.getPages().forEach(p => p.drawText('DRAFT', {x:110, y:230, size:130, font, color:PDFLib.rgb(.8,.1,.1), opacity:.18, rotate:PDFLib.degrees(45)}));
@@ -378,8 +391,8 @@ $('preview').onclick = async () => {
   try {
     const f = {}; BIDANG.forEach(k => f[k] = $(k).value.trim()); f.items = items;
     const kini = new Date(), sampai = new Date(kini.getTime() + (Number(f.hari)||14) * 864e5);
-    const bytes = await capDraft(await buatPenawaranPdf(PDFLib, Object.assign({}, f, {nomor:'DRAFT', kota, port:f.port||kota,
-      tanggalTeks:tgl(kini), sampaiTeks:tgl(sampai)}), ASET));
+    const bytes = await capDraft(await gabung(await buatPenawaranPdf(PDFLib, Object.assign({}, f, {nomor:'DRAFT', kota, port:f.port||kota,
+      tanggalTeks:tgl(kini), sampaiTeks:tgl(sampai)}), ASET), await ambilLampiran()));
     const url = URL.createObjectURL(new Blob([bytes], {type:'application/pdf'}));
     $('pratinjau').replaceChildren(
       el('p', {}, el('a', {href:url, target:'_blank', textContent:'Buka preview di tab baru'})),
@@ -413,13 +426,15 @@ $('kirim').onclick = async () => {
     }
     const kc = $('ttd').checked ? await panggil('kepalaCabang', PIN, kota) : null;
     const qr = kc && matriksQr('https://wa.me/' + kc.hp);
+    const lampiran = await ambilLampiran(); // diambil sebelum memesan nomor
     // nomor dipakai ulang bila pengiriman sebelumnya gagal
     if (!pesanan || pesanan.kota !== kota || pesanan.lama !== lama)
       pesanan = Object.assign(await panggil('pesanNomor', PIN, kota, lama), {kota, lama});
     const kini = new Date(), sampai = new Date(kini.getTime() + (Number(f.hari)||14) * 864e5);
     const nomorCetak = pesanan.nomor + (pesanan.rev ? ' (Rev. ' + pesanan.rev + ')' : '');
-    const bytes = await buatPenawaranPdf(PDFLib, Object.assign({}, f, {nomor:nomorCetak, kota, port:f.port||kota,
+    let bytes = await buatPenawaranPdf(PDFLib, Object.assign({}, f, {nomor:nomorCetak, kota, port:f.port||kota,
       tanggalTeks:tgl(kini), sampaiTeks:tgl(sampai), qr, signer:f.signer || (kc ? kc.nama : '')}), ASET);
+    bytes = await gabung(bytes, lampiran);
     pesan('Menyimpan...');
     await panggil('simpan', PIN, {nomor:pesanan.nomor, rev:pesanan.rev, kota, kepada:f.kepada, vessel:f.vessel,
       total:hitung(f).total, signer:f.signer || (kc ? kc.nama : ''), data:f}, b64(bytes));
