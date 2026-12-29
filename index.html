@@ -51,7 +51,8 @@
  <div class="baris"><div><label>Berlaku (hari)</label><input id="hari" type="number" min="1" value="14"></div>
   <div><label>Penanda tangan GLOSSI</label><input id="signer" value="Ragil Saputra"></div></div>
  <label id="lttd" class="hide"><input type="checkbox" id="ttd"> Pakai tanda tangan &amp; stempel</label>
- <p><button id="kirim">Buat PDF Penawaran</button></p>
+ <p><button class="s" id="preview">Preview dulu</button> <button id="kirim">Buat PDF Penawaran</button></p>
+ <div id="pratinjau"></div>
  <div id="hasil"></div>
 </div>
 <div id="pesan"></div>
@@ -309,7 +310,7 @@ const BIDANG = ['kepada','up','hp','email','alamat','vessel','gt','port','jadwal
 function kosongkan(){
   lama = null; pesanan = null; $('revisi').classList.add('hide'); $('kota').disabled = false;
   BIDANG.slice(0,9).forEach(k => $(k).value = ''); $('catatan').value = CATATAN_AWAL; $('hari').value = 14;
-  $('port').value = $('kota').value; $('items').replaceChildren(); $('hasil').replaceChildren(); $('ttd').checked = false;
+  $('port').value = $('kota').value; $('items').replaceChildren(); $('hasil').replaceChildren(); $('pratinjau').replaceChildren(); $('ttd').checked = false;
   ['npwp','fNPWP','fSKB','fSKTD','fLainnya'].forEach(k => $(k).value = ''); $('tipe').value = 'lama'; aturTipe(); hitungTotal(); pesan('');
 }
 
@@ -357,6 +358,34 @@ function muat(x){
 const tgl = d => d.toLocaleDateString('id-ID', {day:'numeric', month:'long', year:'numeric', timeZone:'Asia/Jakarta'});
 function b64(bytes){ let s = ''; for (let i=0; i<bytes.length; i+=32768) s += String.fromCharCode(...bytes.subarray(i, i+32768)); return btoa(s); }
 
+async function capDraft(bytes){
+  const doc = await PDFLib.PDFDocument.load(bytes), font = await doc.embedFont(PDFLib.StandardFonts.HelveticaBold);
+  doc.getPages().forEach(p => p.drawText('DRAFT', {x:110, y:230, size:130, font, color:PDFLib.rgb(.8,.1,.1), opacity:.18, rotate:PDFLib.degrees(45)}));
+  return doc.save();
+}
+// Preview: tidak memakai nomor, tidak menyimpan apa pun, tanpa stempel.
+$('preview').onclick = async () => {
+  const items = bacaItems(), kota = $('kota').value;
+  if (!$('kepada').value.trim()) return pesan('Isi nama calon pelanggan.');
+  if (!items.length || items.some(i => !i.nama || i.qty <= 0)) return pesan('Isi minimal satu rincian; tiap baris perlu deskripsi dan qty.');
+  $('preview').disabled = true; pesan('Membuat preview...');
+  try {
+    const f = {}; BIDANG.forEach(k => f[k] = $(k).value.trim()); f.items = items;
+    const kini = new Date(), sampai = new Date(kini.getTime() + (Number(f.hari)||14) * 864e5);
+    const bytes = await capDraft(await buatPenawaranPdf(PDFLib, Object.assign({}, f, {nomor:'DRAFT', kota, port:f.port||kota,
+      tanggalTeks:tgl(kini), sampaiTeks:tgl(sampai), ttd:null}), ASET));
+    const url = URL.createObjectURL(new Blob([bytes], {type:'application/pdf'}));
+    $('pratinjau').replaceChildren(
+      el('p', {}, el('a', {href:url, target:'_blank', textContent:'Buka preview di tab baru'})),
+      el('iframe', {src:url, title:'Preview penawaran', style:'width:100%;height:70vh;border:1px solid #bbc4ce'}));
+    pesan('Ini preview. Belum bernomor dan belum tersimpan.');
+  } catch(e) { galat(e); }
+  $('preview').disabled = false;
+};
+// isian berubah: preview lama tidak berlaku lagi
+['input','change'].forEach(t => $('app').addEventListener(t, () => $('pratinjau').replaceChildren()));
+$('app').addEventListener('click', e => { const b = e.target.closest('button'); if (b && b.id !== 'preview') $('pratinjau').replaceChildren(); });
+
 $('kirim').onclick = async () => {
   const items = bacaItems(), kota = $('kota').value;
   if (!$('kepada').value.trim()) return pesan('Isi nama calon pelanggan.');
@@ -367,7 +396,7 @@ $('kirim').onclick = async () => {
   if ($('email').value.trim() && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test($('email').value.trim())) return pesan('Format email belum benar.');
   const kosong = items.filter(i => i.harga === null).length;
   if (kosong && !confirm(kosong + ' baris tanpa harga akan ditulis "As per bill" dan tidak masuk total. Lanjut?')) return;
-  $('kirim').disabled = true; pesan('Membuat PDF...'); $('hasil').replaceChildren();
+  $('kirim').disabled = true; pesan('Membuat PDF...'); $('hasil').replaceChildren(); $('pratinjau').replaceChildren();
   try {
     const f = {}; BIDANG.forEach(k => f[k] = $(k).value.trim()); f.items = items;
     if (baru) {
